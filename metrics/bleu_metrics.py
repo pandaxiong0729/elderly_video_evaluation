@@ -57,13 +57,14 @@ def clean_prediction_text(text: str, *, keep_spaces: bool = False) -> str:
 
 
 def _bleu_tokens(text: str, method: str = "auto") -> List[str]:
-    """先确定分词方式，避免清理空格或转换数字后丢掉英文单词边界。"""
+    """按清洗后的文本选择粒度，保留英文单词之间的空格。"""
+    cleaned = clean_prediction_text(text, keep_spaces=True).lower()
     if method == "auto":
-        chinese = re.search(r"[\u4e00-\u9fff]", text)
-        digits_only = "".join(text.split()).isdigit()
-        method = "char" if chinese or digits_only else "word"
-    cleaned = clean_prediction_text(text, keep_spaces=method == "word").lower()
-    return list(cleaned) if method == "char" else cleaned.split()
+        # 数字已转为中文。单独的时间、百分比等按字符处理，英文句中的数字仍按词处理。
+        digits = DIGIT_TO_CHINESE.values()
+        letters = "".join(c for c in cleaned if c.isalpha() and c not in digits)
+        method = "char" if not letters or re.search(r"[\u4e00-\u9fff]", letters) else "word"
+    return list(cleaned.replace(" ", "")) if method == "char" else cleaned.split()
 
 
 class BaseMetric(ABC):

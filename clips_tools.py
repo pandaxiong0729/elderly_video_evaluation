@@ -341,41 +341,12 @@ if __name__ == "__main__":
                        help="切割后字幕输出目录")
     
     # 切片配置
-    parser.add_argument("--clip_duration", type=float, default=None,
+    parser.add_argument("--clip_duration", type=float, default=CLIP_DURATION,
                        help=f"单个视频片段时长（秒），默认: {CLIP_DURATION}")
     
     args = parser.parse_args()
     
-    # 使用命令行参数覆盖配置
-    if args.clip_duration:
-        clip_duration_override = args.clip_duration
-    else:
-        clip_duration_override = CLIP_DURATION
-    
-    if args.video_dir:
-        video_dir_override = args.video_dir
-    else:
-        video_dir_override = ORIGINAL_VIDEO_DIR
-    
-    if args.srt_dir:
-        srt_dir_override = args.srt_dir
-    else:
-        srt_dir_override = ORIGINAL_SRT_DIR
-    
-    if args.output_video_dir:
-        output_video_override = args.output_video_dir
-    else:
-        output_video_override = CLIP_VIDEO_DIR
-    
-    if args.output_srt_dir:
-        output_srt_override = args.output_srt_dir
-    else:
-        output_srt_override = CLIP_SRT_DIR
-    
-    process_all(
-        video_dir=video_dir_override,
-        srt_dir=srt_dir_override,
-        output_video_dir=output_video_override,
-        output_srt_dir=output_srt_override,
-        clip_duration=clip_duration_override
-    )
+    if not math.isfinite(args.clip_duration) or args.clip_duration <= 0:
+        parser.error("--clip_duration 必须是有限正数")
+
+    process_all(**vars(args))

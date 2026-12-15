@@ -1,6 +1,7 @@
 import io
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -27,6 +28,16 @@ class ClipTests(unittest.TestCase):
         for duration in (0, -1, float("inf"), float("nan")):
             with self.subTest(duration=duration), self.assertRaises(ValueError):
                 clips.group_segments_by_clips([(1.0, 2.0, "测试")], duration)
+
+    def test_cli_rejects_invalid_duration_before_looking_for_data(self):
+        for duration in ("0", "-1", "inf", "nan"):
+            with self.subTest(duration=duration):
+                run = subprocess.run(
+                    [sys.executable, str(Path(clips.__file__).resolve()), "--clip_duration", duration],
+                    cwd=self.root, capture_output=True,
+                )
+                self.assertEqual(run.returncode, 2)
+                self.assertIn(b"--clip_duration", run.stderr)
 
     def test_clip_omits_cues_beyond_end_and_clamps_last_cue(self):
         (self.root / "test.mp4").touch()

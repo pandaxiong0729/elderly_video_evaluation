@@ -5,6 +5,20 @@ from metrics import BLEU1, BLEUN, CER
 
 
 class MetricTests(unittest.TestCase):
+    def test_equivalent_text_uses_the_same_tokens_after_cleanup(self):
+        pairs = [
+            ("2026。", "二零二六。"),
+            ("12:30", "一二:三零"),
+            ("90%", "九零%"),
+            ("翻译结果：hello world", "hello world"),
+            ("at 12:30 pm", "at 一二:三零 pm"),
+        ]
+        for predicted, reference in pairs:
+            with self.subTest(predicted=predicted):
+                self.assertEqual(CER().compute(predicted, reference), 0.0)
+                self.assertEqual(BLEU1().compute(predicted, reference), 1.0)
+                self.assertEqual(BLEUN(2).compute(predicted, reference), 1.0)
+
     def test_english_word_boundaries_survive_cleanup(self):
         self.assertEqual(BLEU1().compute("nice dog", "nice cat"), 0.5)
         self.assertEqual(BLEU1().compute("at 2 pm", "at 3 pm"), 2 / 3)
