@@ -73,6 +73,9 @@ class SimpleEvaluator:
             EvaluationReport: 完整评测报告
         """
         from tqdm import tqdm
+
+        # 每份报告保留自己的结果列表，重复评测时不修改旧报告。
+        self.results = []
         
         print("\n" + "="*60)
         print(f"🎯 开始评测：{self.model.model_name}")
@@ -90,8 +93,6 @@ class SimpleEvaluator:
         print("-"*60)
         
         predictions = []
-        inference_results = []
-        num_samples = len(data_loader)
         
         # 逐个迭代，不预加载所有数据
         for idx in tqdm(range(num_samples), desc="推理中"):
@@ -100,18 +101,18 @@ class SimpleEvaluator:
             video_path = sample.video_path
             
             try:
-                result = self.model.infer(video_path)
-                predictions.append(result.predicted_text)
-                inference_results.append(result)
-                
+                prediction = self.model.infer(video_path).predicted_text
+                if not isinstance(prediction, str):
+                    raise TypeError("predicted_text 必须是字符串")
+
                 if self.verbose:
                     print(f"\n  视频：{Path(video_path).name}")
-                    print(f"  预测：{result.predicted_text[:80]}...")
-                    
+                    print(f"  预测：{prediction[:80]}...")
+
             except Exception as e:
                 print(f"\n  ❌ 推理失败 {Path(video_path).name}: {e}")
-                predictions.append("")
-                inference_results.append(None)
+                prediction = ""
+            predictions.append(prediction)
         
         # 获取全部样本和参考文本（用于后续评测）
         samples = data_loader.get_samples()

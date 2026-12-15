@@ -99,15 +99,16 @@ python clips_tools.py --clip_duration 30
 ### 第二步：运行评测
 
 ```bash
-python run_evaluation.py
+python run_evaluation.py --video_dir clips_30s --ref_dir clips_30s --use_cer
 ```
 
-批量处理所有视频片段，生成评测结果。
+默认的 `dummy` 模型只用于检查流程。请使用真实模型适配器进行实验。
+程序会打印本次 CSV 的路径，以下示例中的 `results/test_model_20260407_120000.csv` 请替换为实际路径。
 
 ### 第三步：分析结果
 
 ```bash
-python analyze_results.py --threshold 0.5
+python analyze_results.py --csv results/test_model_20260407_120000.csv --threshold 0.5
 ```
 
 分离低分和高分样本，生成统计信息。
@@ -132,10 +133,10 @@ python analyze_results.py --threshold 0.5
                             ↓
 ┌─────────────────────────────────────────────────────────────────┐
 │  步骤2: run_evaluation.py - 批量推理 + 评测                    │
-│  - 加载模型 (my_model.py)                                      │
+│  - 加载模型适配器                                               │
 │  - 批量处理视频片段                                             │
 │  - 计算 BLEU/CER 指标                                           │
-│  - 输出: results/results.csv                                    │
+│  - 输出: results/<模型名称>_<时间戳>.csv                         │
 └─────────────────────────────────────────────────────────────────┘
                             ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -159,6 +160,9 @@ python clips_tools.py --clip_duration 45
 ```
 
 ### 分析不同指标
+
+以下命令默认读取 `config.RESULTS_CSV`（`results/results.csv`）。用 `--csv` 指定实际文件，
+例如 `python re_evaluate.py --csv results/test_model_20260407_120000.csv --profile comprehensive`。
 
 ```bash
 # 分析 BLEU-1（默认）
@@ -186,6 +190,13 @@ python re_evaluate.py --profile bleu_cer
 # 所有指标（详细）
 python re_evaluate.py --profile comprehensive
 ```
+
+重评直接使用 CSV 中的「预测文本」和「参考文本」，也支持 `predicted_text` 和
+`reference_text`。综合模式计算 BLEU-1 至 BLEU-4 及 CER。汇总时与首次评测一样使用所有
+样本的算术平均值，保留空预测和低分样本。结果写入 `results/re_evaluated_<组合名>.csv`。
+
+安装 `requirements.txt` 后，可用 `python -m unittest discover -s tests -v` 执行离线回归测试，
+无需下载模型或准备视频。
 
 ## 🔌 接入自定义模型
 
@@ -235,7 +246,7 @@ class OmniModelAdapter(BaseVideoModelAdapter):
 | **BLEU-1** | 一元语法相似度 | 0-1（越高越好） | 通用 |
 | **BLEU-2** | 二元语法相似度 | 0-1（越高越好） | 短语准确度 |
 | **BLEU-4** | 四元语法相似度 | 0-1（越高越好） | 长句流畅度 |
-| **CER** | 字符错误率 | 0-1（越低越好） | 中文语音识别 |
+| **CER** | 字符错误率 | 非负（越低越好，插入过多时可超过 1） | 中文语音识别 |
 
 ## 📂 项目结构
 
