@@ -28,20 +28,20 @@
 
 ```bash
 # 克隆项目
-git clone https://github.com/你的用户名/elderly_video_evaluation.git
+git clone https://github.com/pandaxiong0729/elderly_video_evaluation.git
 cd elderly_video_evaluation
 
 # 创建虚拟环境（推荐）
 python -m venv .venv
 
-# Windows 激活
-.venv\Scripts\activate
+# Windows PowerShell 激活
+.\.venv\Scripts\Activate.ps1
 
 # Linux/Mac 激活
 source .venv/bin/activate
 
 # 安装依赖
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ## 📁 数据准备
@@ -90,24 +90,31 @@ data/
 
 ### 第一步：视频切片
 
+将 `ffmpeg`（含 libx264 编码器）和 `ffprobe` 加入系统 PATH。为支持字幕起止时间落在
+两个关键帧之间的情况，切片会重新编码视频。没有音轨的视频也可以切片。
+如果视频已切好并按上面的 `data/` 结构放置，可跳过切片，直接运行
+`python run_evaluation.py --video_dir data/videos --ref_dir data/references --use_cer`。
+
 ```bash
 python clips_tools.py --clip_duration 30
 ```
 
-这会将 `videos/` 中的长视频按 30 秒切分为短片段，输出到 `clips_30s/` 目录。
+将原始视频和同名 SRT 放到 `videos/`。程序按字幕起点所在的 30 秒窗口分组，
+每组从首条字幕开始截到最后一条结束，输出到 `clips_30s/`。片长随字幕时间变化。
 
 ### 第二步：运行评测
 
 ```bash
-python run_evaluation.py
+python run_evaluation.py --video_dir clips_30s --ref_dir clips_30s --use_cer
 ```
 
-批量处理所有视频片段，生成评测结果。
+默认的 `dummy` 模型只用于检查流程。请使用真实模型适配器进行实验。
+程序会打印本次 CSV 的路径，以下示例中的 `results/test_model_20260407_120000.csv` 请替换为实际路径。
 
 ### 第三步：分析结果
 
 ```bash
-python analyze_results.py --threshold 0.5
+python analyze_results.py --csv results/test_model_20260407_120000.csv --threshold 0.5
 ```
 
 分离低分和高分样本，生成统计信息。
@@ -132,10 +139,10 @@ python analyze_results.py --threshold 0.5
                             ↓
 ┌─────────────────────────────────────────────────────────────────┐
 │  步骤2: run_evaluation.py - 批量推理 + 评测                    │
-│  - 加载模型 (my_model.py)                                      │
+│  - 加载模型适配器                                               │
 │  - 批量处理视频片段                                             │
 │  - 计算 BLEU/CER 指标                                           │
-│  - 输出: results/results.csv                                    │
+│  - 输出: results/<模型名称>_<时间戳>.csv                         │
 └─────────────────────────────────────────────────────────────────┘
                             ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -160,18 +167,25 @@ python clips_tools.py --clip_duration 45
 
 ### 分析不同指标
 
+先用综合模式生成包含所有指标的 CSV，再指定指标列。请替换命令中的原始 CSV 路径。
+
 ```bash
+python re_evaluate.py --csv results/test_model_20260407_120000.csv --profile comprehensive
+
 # 分析 BLEU-1（默认）
-python analyze_results.py --threshold 0.5
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --threshold 0.5
 
 # 分析 BLEU-2
-python analyze_results.py --metric 'BLEU-2' --threshold 0.4
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --metric BLEU-2 --threshold 0.4
 
 # 分析 CER（字符错误率，越低越好）
-python analyze_results.py --metric 'CER' --threshold 0.15
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --metric CER --threshold 0.15
 ```
 
 ### 重新评测（多指标组合）
+
+省略 `--csv` 时，重评和分析都读取 `config.RESULTS_CSV`，默认路径为 `results/results.csv`。
+可修改配置或用 `--csv` 指定本次评测导出的文件。
 
 ```bash
 # 仅 BLEU-1（快速）
@@ -187,17 +201,24 @@ python re_evaluate.py --profile bleu_cer
 python re_evaluate.py --profile comprehensive
 ```
 
+重评直接使用 CSV 中的「预测文本」和「参考文本」，也支持 `predicted_text` 和
+`reference_text`。综合模式计算 BLEU-1 至 BLEU-4 及 CER。汇总时与首次评测一样使用所有
+样本的算术平均值，保留空预测和低分样本。结果写入 `results/re_evaluated_<组合名>.csv`。
+
+安装 `requirements.txt` 后，可用 `python -m unittest discover -s tests -v` 执行离线回归测试，
+无需下载模型或准备视频。找不到 `ffmpeg` 时会跳过实际编解码测试。
+
 ## 🔌 接入自定义模型
 
 ### 步骤 1：复制模板
 
 ```bash
-cp model_adapter/custom_model_example.py model_adapter/my_model.py
+cp model_adapter/custom_model_example.py model_adapter/new_model.py
 ```
 
 ### 步骤 2：修改模型代码
 
-打开 `my_model.py`，修改推理逻辑：
+打开 `model_adapter/new_model.py`，修改推理逻辑。下面是代码示意，真实推理还需要安装模型依赖、加载权重并实现视频输入和生成逻辑。
 
 ```python
 class OmniModelAdapter(BaseVideoModelAdapter):
@@ -230,12 +251,17 @@ class OmniModelAdapter(BaseVideoModelAdapter):
 
 ## 📊 评测指标
 
+BLEU 默认按字符处理中文和纯数字，按词处理英文。可用 `BLEU1("char")` 或
+`BLEU1("word")` 显式选择粒度。这里的 BLEU-N 分别报告单阶 n-gram 裁剪精度乘长度惩罚，
+与多阶精度几何平均的语料级 BLEU 统计口径不同。
+
 | 指标 | 说明 | 范围 | 推荐场景 |
 |------|------|-------|---------|
 | **BLEU-1** | 一元语法相似度 | 0-1（越高越好） | 通用 |
 | **BLEU-2** | 二元语法相似度 | 0-1（越高越好） | 短语准确度 |
+| **BLEU-3** | 三元语法相似度 | 0-1（越高越好） | 连续片段匹配 |
 | **BLEU-4** | 四元语法相似度 | 0-1（越高越好） | 长句流畅度 |
-| **CER** | 字符错误率 | 0-1（越低越好） | 中文语音识别 |
+| **CER** | 字符错误率 | 非负（越低越好，插入过多时可超过 1） | 中文语音识别 |
 
 ## 📂 项目结构
 
@@ -247,9 +273,9 @@ elderly_video_evaluation/
 ├── analyze_results.py        # 【步骤3】结果分析工具 ⭐
 ├── re_evaluate.py           # 【可选】重新评测
 ├── simple_evaluator.py     # 简化版评测器
-├── my_model.py              # 【修改】模型适配文件
 │
 ├── model_adapter/           # 模型适配器
+│   ├── my_model.py          # 模型适配文件
 │   ├── base_adapter.py     # 基类
 │   └── custom_model_example.py  # 模板
 │

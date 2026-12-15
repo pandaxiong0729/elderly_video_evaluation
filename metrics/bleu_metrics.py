@@ -25,30 +25,46 @@ def convert_digits_to_chinese(text: str) -> str:
     return ''.join(DIGIT_TO_CHINESE.get(char, char) for char in text)
 
 
-def clean_prediction_text(text: str) -> str:
+def clean_prediction_text(text: str, *, keep_spaces: bool = False) -> str:
     """
     清理预测文本，去除模型幻觉和无关内容
     
     Args:
         text: 原始预测文本
+        keep_spaces: 按词分割时保留单词之间的空格
         
     Returns:
         str: 清理后的文本
     """
     # 去除空白字符
-    text = text.strip().replace("\n", "").replace("\r", "").replace("\t", "")
+    if keep_spaces:
+        text = " ".join(text.split())
+    else:
+        text = text.strip().replace("\n", "").replace("\r", "").replace("\t", "")
     
     # 移除模型幻觉文本
     for pattern in HALLUCINATION_PATTERNS:
         text = re.sub(pattern, "", text, flags=re.IGNORECASE)
     
     # 清理多余空格
-    text = re.sub(r"\s+", "", text)  # 中文文本通常无空格
+    if not keep_spaces:
+        text = re.sub(r"\s+", "", text)
     
     # 转换阿拉伯数字为中文数字
     text = convert_digits_to_chinese(text)
     
     return text.strip()
+
+
+def _bleu_tokens(text: str, method: str = "auto") -> List[str]:
+    """按清洗后的文本选择粒度，保留英文单词之间的空格。"""
+    cleaned = clean_prediction_text(text, keep_spaces=True).lower()
+    if method == "auto":
+        # 数字已转为中文。单独的时间、百分比等按字符处理，英文句中的数字仍按词处理。
+        digits = DIGIT_TO_CHINESE.values()
+        letters = "".join(c for c in cleaned if c.isalpha() and c not in digits)
+        method = "char" if not letters or re.search(r"[\u4e00-\u9fff]", letters) else "word"
+    return list(cleaned.replace(" ", "")) if method == "char" else cleaned.split()
 
 
 class BaseMetric(ABC):
@@ -79,6 +95,8 @@ class BaseMetric(ABC):
         Returns:
             List[float]: 指标得分列表
         """
+        if len(predictions) != len(references):
+            raise ValueError("预测文本和参考文本的数量必须一致")
         scores = []
         for pred, ref in zip(predictions, references):
             score = self.compute(pred, ref)
@@ -115,16 +133,18 @@ class BaseMetric(ABC):
 class BLEU1(BaseMetric):
     """BLEU-1 指标实现（unigram 精度）"""
     
-    def __init__(self, tokenize_method: str = 'char'):
+    def __init__(self, tokenize_method: str = 'auto'):
         """
         初始化 BLEU-1
         
         Args:
-            tokenize_method: 分词方法 ('char' 或 'word')
+            tokenize_method: 分词方法（默认自动判断）
                 - 'char': 按字符分割（适合中文）
                 - 'word': 按单词分割（适合英文）
         """
         super().__init__("BLEU-1")
+        if tokenize_method not in ("auto", "char", "word"):
+            raise ValueError("tokenize_method 必须是 auto、char 或 word")
         self.tokenize_method = tokenize_method
     
     def compute(self, predicted: str, reference: str) -> float:
@@ -176,14 +196,7 @@ class BLEU1(BaseMetric):
         Returns:
             List[str]: 分词结果
         """
-        # 清理文本：去除空白字符和模型幻觉
-        text = clean_prediction_text(text).lower()
-        
-        # 简单判断：如果包含中文字符，按字符分割
-        if any('\u4e00' <= char <= '\u9fff' for char in text):
-            return list(text.replace(" ", ""))
-        else:
-            return text.split()
+        return _bleu_tokens(text, self.tokenize_method)
     
     def _brevity_penalty(self, pred_len: int, ref_len: int) -> float:
         """
@@ -247,12 +260,7 @@ class BLEUN(BaseMetric):
     
     def _tokenize(self, text: str) -> List[str]:
         """文本分词"""
-        # 清理文本：去除空白字符和模型幻觉
-        text = clean_prediction_text(text).lower()
-        if any('\u4e00' <= char <= '\u9fff' for char in text):
-            return list(text.replace(" ", ""))
-        else:
-            return text.split()
+        return _bleu_tokens(text)
     
     def _get_ngrams(self, tokens: List[str], n: int) -> List[Tuple[str, ...]]:
         """获取 n-gram"""

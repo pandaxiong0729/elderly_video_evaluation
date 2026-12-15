@@ -14,7 +14,6 @@ data/
     └── ...
 """
 
-import os
 import re
 from pathlib import Path
 from typing import List, Dict
@@ -118,16 +117,14 @@ class FolderDataLoader:
     
     def _get_files(self, directory: Path, extensions: List[str]) -> List[Path]:
         """获取目录下指定扩展名的所有文件"""
-        files = []
-        if not directory.exists():
+        if not directory.is_dir():
             print(f"  ⚠️  目录不存在：{directory}")
-            return files
-        
-        for ext in extensions:
-            files.extend(directory.glob(f"*{ext}"))
-            files.extend(directory.glob(f"*{ext.upper()}"))  # 支持大写扩展名
-        
-        return sorted(files)
+            return []
+
+        # 在不区分大小写的文件系统上，分别 glob 大小写会重复采样。
+        suffixes = {ext.lower() for ext in extensions}
+        return sorted(path for path in directory.iterdir()
+                      if path.suffix.lower() in suffixes and path.is_file())
     
     def _read_reference(self, ref_path: Path) -> str:
         """
@@ -139,7 +136,7 @@ class FolderDataLoader:
         Returns:
             str: 纯文本内容（SRT 会自动提取文本）
         """
-        with open(ref_path, 'r', encoding='utf-8') as f:
+        with open(ref_path, 'r', encoding='utf-8-sig') as f:
             content = f.read()
         
         # 如果是 SRT 文件，提取纯文本
@@ -163,20 +160,16 @@ class FolderDataLoader:
         00:00:05,000 --> 00:00:08,000
         这是第二句字幕
         """
-        # 移除时间戳和序号
-        lines = srt_content.split('\n')
+        lines = [line.strip() for line in srt_content.splitlines()]
+        timestamp = re.compile(r'^\d+:\d{2}:\d{2}.*?-->')
         text_lines = []
-        
-        for line in lines:
-            line = line.strip()
-            # 跳过空行、序号行、时间戳行
-            if not line:
+
+        for i, line in enumerate(lines):
+            if not line or timestamp.match(line):
                 continue
-            if re.match(r'^\d+$', line):  # 序号
+            # 只有时间戳前的数字才是序号，字幕正文也可能只包含数字。
+            if line.isdigit() and i + 1 < len(lines) and timestamp.match(lines[i + 1]):
                 continue
-            if re.match(r'^\d{2}:\d{2}:\d{2}', line):  # 时间戳
-                continue
-            # 保留文本行
             text_lines.append(line)
         
         return ' '.join(text_lines)

@@ -6,39 +6,29 @@
 import pandas as pd
 from pathlib import Path
 from typing import List, Dict
-from config import RESULTS_CSV, RESULTS_DIR, BLEU1_FILTER_THRESHOLD, CSV_ENCODING
+from config import CSV_ENCODING, DEFAULT_PROFILE, METRIC_PROFILES, RESULTS_CSV
 from metrics.bleu_metrics import BLEU1, BLEUN, CER
 
 
-# ============================================================================
-# 预定义的评测指标组合（硬编码）
-# ============================================================================
+RESULTS_DIR = Path(RESULTS_CSV).parent
 
-METRIC_PROFILES = {
-    "bleu1_only": {
-        "name": "BLEU-1 单指标评测",
-        "description": "仅使用 BLEU-1，快速评估字符级别匹配度",
-        "metrics": [BLEU1()],
-    },
-    
-    "bleu_family": {
-        "name": "BLEU 家族（BLEU-1, BLEU-2, BLEU-3, BLEU-4）",
-        "description": "使用全部 BLEU-N，评估多粒度匹配",
-        "metrics": [BLEU1(), BLEUN(n=2), BLEUN(n=3), BLEUN(n=4)],
-    },
-    
-    "bleu_cer": {
-        "name": "BLEU-1 + CER 组合评测",
-        "description": "BLEU-1（精度）+ CER（错误率），综合评估",
-        "metrics": [BLEU1(), CER()],
-    },
-    
-    "comprehensive": {
-        "name": "综合评测（所有指标）",
-        "description": "BLEU-1, BLEU-4, CER 综合评测",
-        "metrics": [BLEU1(), BLEUN(n=4), CER()],
-    },
-}
+
+def _profile_metrics(profile):
+    metrics = [BLEU1()] if profile["use_bleu1"] else []
+    metrics.extend(BLEUN(n) for n in (2, 3, 4) if profile[f"use_bleu{n}"])
+    if profile["use_cer"]:
+        metrics.append(CER())
+    return metrics
+
+
+def _text_column(columns, names, fragment):
+    """优先使用导出表头，旧版英文表头只在匹配唯一时使用。"""
+    normalized = {col.strip().lower(): col for col in columns}
+    for name in names:
+        if name in normalized:
+            return normalized[name]
+    matches = [col for col in columns if fragment in col.lower()]
+    return matches[0] if len(matches) == 1 else None
 
 
 def get_metric_names(metrics: List) -> List[str]:
@@ -46,7 +36,7 @@ def get_metric_names(metrics: List) -> List[str]:
     return [m.name for m in metrics]
 
 
-def re_evaluate_with_profile(csv_path: str, profile_key: str = "bleu1_only", 
+def re_evaluate_with_profile(csv_path: str, profile_key: str = DEFAULT_PROFILE,
                              output_dir: str = None) -> Dict:
     """
     使用预定义的指标组合重新评测
@@ -66,13 +56,14 @@ def re_evaluate_with_profile(csv_path: str, profile_key: str = "bleu1_only",
         return None
     
     profile = METRIC_PROFILES[profile_key]
+    metrics = _profile_metrics(profile)
     output_dir = output_dir or RESULTS_DIR
     
     print("\n" + "="*80)
-    print(f"🔄 重新评测 - {profile['name']}")
+    print(f"🔄 重新评测 - {profile_key}")
     print("="*80)
     print(f"描述: {profile['description']}")
-    print(f"指标: {', '.join(get_metric_names(profile['metrics']))}")
+    print(f"指标: {', '.join(get_metric_names(metrics))}")
     print()
     
     # 读取 CSV
@@ -82,7 +73,8 @@ def re_evaluate_with_profile(csv_path: str, profile_key: str = "bleu1_only",
         return None
     
     try:
-        df = pd.read_csv(csv_file)
+        # 空预测、前导零和字面量 NA 都是原始文本，不能由类型推断改写。
+        df = pd.read_csv(csv_file, dtype=str, keep_default_na=False, encoding=CSV_ENCODING)
     except Exception as e:
         print(f"❌ 读取 CSV 失败: {e}")
         return None
@@ -90,16 +82,10 @@ def re_evaluate_with_profile(csv_path: str, profile_key: str = "bleu1_only",
     print(f"📋 加载数据: {len(df)} 个样本\n")
     
     # 查找预测文本和参考文本列
-    pred_col = None
-    ref_col = None
-    
-    for col in df.columns:
-        if 'predicted' in col.lower() or 'pred' in col.lower():
-            pred_col = col
-        if 'reference' in col.lower() or 'ref' in col.lower():
-            ref_col = col
-    
-    if not pred_col or not ref_col:
+    pred_col = _text_column(df.columns, ("预测文本", "predicted_text", "prediction", "predicted", "pred"), "pred")
+    ref_col = _text_column(df.columns, ("参考文本", "reference_text", "reference", "ref"), "ref")
+
+    if not pred_col or not ref_col or pred_col == ref_col:
         print(f"❌ 找不到预测文本列或参考文本列")
         print(f"列名: {list(df.columns)}")
         return None
@@ -117,19 +103,12 @@ def re_evaluate_with_profile(csv_path: str, profile_key: str = "bleu1_only",
     print("-"*80)
     print("计算指标...\n")
     
-    for metric in profile["metrics"]:
+    for metric in metrics:
         print(f"  计算 {metric.name}...", end=" ", flush=True)
         
-        # 逐个计算分数
-        scores = metric.compute_batch(df[pred_col].astype(str), 
-                                     df[ref_col].astype(str))
-        
-        # 计算平均分（使用过滤阈值）
-        if metric.name.startswith("BLEU"):
-            avg_score = metric.average(scores, min_threshold=BLEU1_FILTER_THRESHOLD)
-        else:
-            # CER 不使用过滤
-            avg_score = sum(scores) / len(scores) if scores else 0.0
+        scores = metric.compute_batch(df[pred_col], df[ref_col])
+        # 与 SimpleEvaluator 一致，保留失败或低分样本。
+        avg_score = sum(scores) / len(scores) if scores else 0.0
         
         results["metrics"][metric.name] = {
             "scores": scores,
@@ -184,23 +163,25 @@ def main():
   python re_evaluate.py --profile comprehensive
   
 可用的指标组合：
-""" + "\n".join([f"  - {k}: {v['name']}" for k, v in METRIC_PROFILES.items()])
+""" + "\n".join([f"  - {k}: {v['description']}" for k, v in METRIC_PROFILES.items()])
     )
     
     parser.add_argument("--csv", type=str, default=RESULTS_CSV,
                        help="输入 CSV 文件路径")
-    parser.add_argument("--profile", type=str, default="bleu1_only",
+    parser.add_argument("--profile", type=str, default=DEFAULT_PROFILE, choices=METRIC_PROFILES,
                        help="指标组合 (bleu1_only, bleu_family, bleu_cer, comprehensive)")
     parser.add_argument("--output_dir", type=str, default=RESULTS_DIR,
                        help="输出目录")
     
     args = parser.parse_args()
     
-    re_evaluate_with_profile(
+    result = re_evaluate_with_profile(
         csv_path=args.csv,
         profile_key=args.profile,
         output_dir=args.output_dir
     )
+    if result is None:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
