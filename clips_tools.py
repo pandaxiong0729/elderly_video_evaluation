@@ -1,6 +1,8 @@
 import subprocess
 import re
+import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import List, Tuple
 from config import ORIGINAL_VIDEO_DIR, ORIGINAL_SRT_DIR, CLIP_VIDEO_DIR, CLIP_SRT_DIR, CLIP_DURATION, VIDEO_FORMATS
 
@@ -17,10 +19,9 @@ def parse_srt_time(time_str: str) -> float:
 
 def seconds_to_srt_time(seconds: float) -> str:
     """秒 -> SRT 时间格式"""
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    ms = int((seconds % 1) * 1000)
+    total_seconds, ms = divmod(round(seconds * 1000), 1000)
+    total_minutes, s = divmod(total_seconds, 60)
+    h, m = divmod(total_minutes, 60)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
@@ -84,6 +85,8 @@ def group_segments_by_clips(segments: List[Tuple[float, float, str]],
     """
     if clip_duration is None:
         clip_duration = CLIP_DURATION
+    if not math.isfinite(clip_duration) or clip_duration <= 0:
+        raise ValueError("切片时长必须是有限正数")
     
     clips = {}
     
@@ -140,17 +143,23 @@ def get_video_duration(video_path: str) -> float:
 def cut_video_segment(input_video: str, start_time: float, end_time: float, 
                       output_path: str):
     """切割视频的一个片段"""
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", str(input_video),
-        "-ss", str(start_time),
-        "-to", str(end_time),
-        "-c:v", "copy",
-        "-c:a", "aac",
-        str(output_path)
-    ]
-    
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not 0 <= start_time < end_time or not math.isfinite(end_time):
+        raise ValueError("切片时间范围无效")
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # 两个关键帧之间直接复制视频流可能只保留音频。重新编码后再替换旧片段。
+    with TemporaryDirectory(dir=output.parent) as staging:
+        staged = Path(staging) / output.name
+        cmd = [
+            "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-ss", str(start_time), "-i", str(input_video),
+            "-t", str(end_time - start_time),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:a", "aac", str(staged),
+        ]
+        subprocess.run(cmd, check=True)
+        staged.replace(output)
 
 
 def process_all(video_dir: str = None, srt_dir: str = None, 
@@ -171,7 +180,8 @@ def process_all(video_dir: str = None, srt_dir: str = None,
     srt_dir = srt_dir or ORIGINAL_SRT_DIR
     output_video_dir = output_video_dir or CLIP_VIDEO_DIR
     output_srt_dir = output_srt_dir or CLIP_SRT_DIR
-    clip_duration = clip_duration or CLIP_DURATION
+    if clip_duration is None:
+        clip_duration = CLIP_DURATION
     
     # 转换字符串路径为 Path 对象
     clip_video_dir = Path(output_video_dir)
@@ -243,24 +253,28 @@ def process_all(video_dir: str = None, srt_dir: str = None,
         
         print(f"   📊 提取到 {len(segments)} 个字幕块")
         
-        # 4. 按时间分组
-        clip_groups = group_segments_by_clips(segments, clip_duration=clip_duration)
-        print(f"   🔪 分组为 {len(clip_groups)} 个视频片段（~{clip_duration}s/个）")
-        
-        # 5. 验证视频时长
+        # 4. 在分组前将字幕范围限制到有效视频时间内
         video_duration = get_video_duration(str(video_path))
-        if video_duration == 0:
+        if not math.isfinite(video_duration) or video_duration <= 0:
             print(f"   ❌ 无法获取视频时长，跳过")
             continue
-        
+        segments = [(start, min(end, video_duration), text)
+                    for start, end, text in segments
+                    if 0 <= start < end and start < video_duration]
+        if not segments:
+            print("   ⚠️  视频时间范围内没有有效字幕，跳过")
+            continue
+
+        # 5. 按时间分组
+        clip_groups = group_segments_by_clips(segments, clip_duration=clip_duration)
+        print(f"   🔪 分组为 {len(clip_groups)} 个视频片段（~{clip_duration}s/个）")
+
         # 6. 逐个切割
         for clip_idx, clip_segments in enumerate(clip_groups):
             # 计算切割时间点（使用该分组中所有字幕的最小和最大时间）
             start_time = min(s[0] for s in clip_segments)
             end_time = max(s[1] for s in clip_segments)
             
-            # 确保不超过视频时长
-            end_time = min(end_time, video_duration)
             duration = end_time - start_time
             
             # 输出文件名（使用 Path 对象）

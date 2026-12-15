@@ -90,6 +90,9 @@ data/
 
 ### 第一步：视频切片
 
+将 `ffmpeg`（含 libx264 编码器）和 `ffprobe` 加入系统 PATH。为支持字幕起止时间落在
+两个关键帧之间的情况，切片会重新编码视频。没有音轨的视频也可以切片。
+
 ```bash
 python clips_tools.py --clip_duration 30
 ```
@@ -196,7 +199,7 @@ python re_evaluate.py --profile comprehensive
 样本的算术平均值，保留空预测和低分样本。结果写入 `results/re_evaluated_<组合名>.csv`。
 
 安装 `requirements.txt` 后，可用 `python -m unittest discover -s tests -v` 执行离线回归测试，
-无需下载模型或准备视频。
+无需下载模型或准备视频。找不到 `ffmpeg` 时会跳过实际编解码测试。
 
 ## 🔌 接入自定义模型
 
