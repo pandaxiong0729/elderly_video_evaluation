@@ -28,20 +28,20 @@
 
 ```bash
 # 克隆项目
-git clone https://github.com/你的用户名/elderly_video_evaluation.git
+git clone https://github.com/pandaxiong0729/elderly_video_evaluation.git
 cd elderly_video_evaluation
 
 # 创建虚拟环境（推荐）
 python -m venv .venv
 
-# Windows 激活
-.venv\Scripts\activate
+# Windows PowerShell 激活
+.\.venv\Scripts\Activate.ps1
 
 # Linux/Mac 激活
 source .venv/bin/activate
 
 # 安装依赖
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ## 📁 数据准备
@@ -92,12 +92,15 @@ data/
 
 将 `ffmpeg`（含 libx264 编码器）和 `ffprobe` 加入系统 PATH。为支持字幕起止时间落在
 两个关键帧之间的情况，切片会重新编码视频。没有音轨的视频也可以切片。
+如果视频已切好并按上面的 `data/` 结构放置，可跳过切片，直接运行
+`python run_evaluation.py --video_dir data/videos --ref_dir data/references --use_cer`。
 
 ```bash
 python clips_tools.py --clip_duration 30
 ```
 
-这会将 `videos/` 中的长视频按 30 秒切分为短片段，输出到 `clips_30s/` 目录。
+将原始视频和同名 SRT 放到 `videos/`。程序按字幕起点所在的 30 秒窗口分组，
+每组从首条字幕开始截到最后一条结束，输出到 `clips_30s/`。片长随字幕时间变化。
 
 ### 第二步：运行评测
 
@@ -164,21 +167,25 @@ python clips_tools.py --clip_duration 45
 
 ### 分析不同指标
 
-以下命令默认读取 `config.RESULTS_CSV`（`results/results.csv`）。用 `--csv` 指定实际文件，
-例如 `python re_evaluate.py --csv results/test_model_20260407_120000.csv --profile comprehensive`。
+先用综合模式生成包含所有指标的 CSV，再指定指标列。请替换命令中的原始 CSV 路径。
 
 ```bash
+python re_evaluate.py --csv results/test_model_20260407_120000.csv --profile comprehensive
+
 # 分析 BLEU-1（默认）
-python analyze_results.py --threshold 0.5
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --threshold 0.5
 
 # 分析 BLEU-2
-python analyze_results.py --metric 'BLEU-2' --threshold 0.4
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --metric BLEU-2 --threshold 0.4
 
 # 分析 CER（字符错误率，越低越好）
-python analyze_results.py --metric 'CER' --threshold 0.15
+python analyze_results.py --csv results/re_evaluated_comprehensive.csv --metric CER --threshold 0.15
 ```
 
 ### 重新评测（多指标组合）
+
+省略 `--csv` 时，重评和分析都读取 `config.RESULTS_CSV`，默认路径为 `results/results.csv`。
+可修改配置或用 `--csv` 指定本次评测导出的文件。
 
 ```bash
 # 仅 BLEU-1（快速）
@@ -206,12 +213,12 @@ python re_evaluate.py --profile comprehensive
 ### 步骤 1：复制模板
 
 ```bash
-cp model_adapter/custom_model_example.py model_adapter/my_model.py
+cp model_adapter/custom_model_example.py model_adapter/new_model.py
 ```
 
 ### 步骤 2：修改模型代码
 
-打开 `my_model.py`，修改推理逻辑：
+打开 `model_adapter/new_model.py`，修改推理逻辑。下面是代码示意，真实推理还需要安装模型依赖、加载权重并实现视频输入和生成逻辑。
 
 ```python
 class OmniModelAdapter(BaseVideoModelAdapter):
@@ -252,6 +259,7 @@ BLEU 默认按字符处理中文和纯数字，按词处理英文。可用 `BLEU
 |------|------|-------|---------|
 | **BLEU-1** | 一元语法相似度 | 0-1（越高越好） | 通用 |
 | **BLEU-2** | 二元语法相似度 | 0-1（越高越好） | 短语准确度 |
+| **BLEU-3** | 三元语法相似度 | 0-1（越高越好） | 连续片段匹配 |
 | **BLEU-4** | 四元语法相似度 | 0-1（越高越好） | 长句流畅度 |
 | **CER** | 字符错误率 | 非负（越低越好，插入过多时可超过 1） | 中文语音识别 |
 
@@ -265,9 +273,9 @@ elderly_video_evaluation/
 ├── analyze_results.py        # 【步骤3】结果分析工具 ⭐
 ├── re_evaluate.py           # 【可选】重新评测
 ├── simple_evaluator.py     # 简化版评测器
-├── my_model.py              # 【修改】模型适配文件
 │
 ├── model_adapter/           # 模型适配器
+│   ├── my_model.py          # 模型适配文件
 │   ├── base_adapter.py     # 基类
 │   └── custom_model_example.py  # 模板
 │
